@@ -213,12 +213,17 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 		if ocConfig == nil {
 			ocConfig = &opencodego.Config{}
 		}
-		return opencodego.Init(ctx, *ocConfig, logger, bifrostConfig.GetProviderKeys, func(provider schemas.ModelProvider) string {
-			if p, ok := bifrostConfig.LiveStore.Collections.Providers.Get(string(provider)); ok && p != nil && p.Config.NetworkConfig != nil {
-				return p.Config.NetworkConfig.BaseURL
+		keys := func(provider schemas.ModelProvider) []schemas.Key {
+			k, _ := bifrostConfig.GetProviderKeysRaw(provider)
+			return k
+		}
+		baseURL := func(provider schemas.ModelProvider) string {
+			if p, err := bifrostConfig.GetProviderConfigRaw(provider); err == nil && p != nil && p.NetworkConfig != nil {
+				return p.NetworkConfig.BaseURL
 			}
 			return ""
-		})
+		}
+		return opencodego.Init(ctx, *ocConfig, logger, keys, baseURL)
 
 	default:
 		return nil, fmt.Errorf("unknown built-in plugin: %s", name)
