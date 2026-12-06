@@ -1,0 +1,277 @@
+# Keeps the `build` branch rebased on the latest upstream Bifrost release and
+# publishes a GitHub release that holds only the bifrost-http binaries.
+#
+#   1. check:   find the newest upstream transports/vX.Y.Z tag; stop if a
+#               release for it already exists here (unless forced).
+#   2. sync:    rebase this fork's own commits on `build` onto that tag, run the
+#               opencode-go-router tests, force-push `build`.
+#   3. build:   build static linux/amd64 and linux/arm64 bifrost-http binaries
+#               the way upstream's release does (UI embedded, GOWORK=off).
+#   4. release: create release <upstream version>-opencode with those binaries.
+#
+# Setup (once):
+#   - Settings > General: make `build` the default branch. Scheduled workflows
+#     only run from the default branch.
+#   - Add a secret BUILD_PUSH_TOKEN: a fine-grained token for this repository
+#     with Contents: read and write and Workflows: read and write. The rebase
+#     carries upstream's workflow changes, and the built-in GITHUB_TOKEN may not
+#     push commits that touch .github/workflows.
+#
+# On a rebase conflict the run fails and `build` is left untouched; resolve it
+# by hand (git rebase --onto <new tag> <old tag> build) and push, then re-run.
+name: Upstream release build
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream tag to build (default: newest transports/vX.Y.Z)"
+        required: false
+        default: ""
+      force:
+        description: "Rebuild and replace the release even if it already exists"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: upstream-release-build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/maximhq/bifrost
+  BRANCH: build
+  RELEASE_SUFFIX: -opencode
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      release: ${{ steps.resolve.outputs.release }}
+      needed: ${{ steps.resolve.outputs.needed }}
+    steps:
+      - name: Resolve upstream release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG}"
+          if [ -z "$tag" ]; then
+            tag=$(git ls-remote --tags --refs "$UPSTREAM_URL" 'refs/tags/transports/v*' \
+              | awk '{print $2}' | sed 's#^refs/tags/##' \
+              | grep -E '^transports/v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          fi
+          if [ -z "$tag" ]; then
+            echo "::error::no upstream transports/vX.Y.Z tag found"; exit 1
+          fi
+          version="${tag#transports/}"
+          release="${version}${RELEASE_SUFFIX}"
+          needed=true
+          if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "$FORCE" != "true" ]; then
+            needed=false
+          fi
+          echo "Upstream: $tag -> release $release (needed: $needed)" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "release=$release"
+            echo "needed=$needed"
+          } >> "$GITHUB_OUTPUT"
+
+  sync:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      - name: Checkout build branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.BUILD_PUSH_TOKEN || github.token }}
+
+      - name: Rebase onto upstream tag
+        id: rebase
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          git fetch --no-tags "$UPSTREAM_URL" "+refs/tags/transports/v*:refs/tags/transports/v*"
+
+          # The branch's current base: the newest release tag it contains.
+          old=""
+          for t in $(git tag -l 'transports/v*' | grep -E '^transports/v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r); do
+            if git merge-base --is-ancestor "$t" HEAD; then old="$t"; break; fi
+          done
+          if [ -z "$old" ]; then
+            echo "::error::$BRANCH does not contain any upstream transports/vX.Y.Z tag; rebase it by hand once"; exit 1
+          fi
+          echo "Base: $old -> $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Own commits:" >> "$GITHUB_STEP_SUMMARY"
+          git log --format='- %h %s' "$old..HEAD" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [ "$old" != "$TAG" ]; then
+            if ! git rebase --onto "$TAG" "$old" HEAD; then
+              echo "::error::rebase of $BRANCH onto $TAG conflicts; $BRANCH was not changed"
+              git status --short | sed 's/^/    /'
+              git rebase --abort
+              exit 1
+            fi
+          fi
+          {
+            echo "notes<<NOTES_EOF"
+            echo "Bifrost [${TAG}](${UPSTREAM_URL}/releases/tag/${TAG}) with this fork's commits:"
+            echo
+            git log --reverse --format='- %s (%h)' "$TAG..HEAD"
+            echo NOTES_EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: transports/go.mod
+          cache-dependency-path: transports/go.sum
+
+      - name: Test fork plugins
+        working-directory: transports
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./bifrost-http/plugins/... ./bifrost-http/server/
+          go test -count=1 ./bifrost-http/plugins/...
+
+      # Upstream's workflows come along with the rebase. Keep only this one
+      # enabled so pushes and schedules here do not run upstream's CI.
+      - name: Disable upstream workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          self_path=$(echo "$SELF" | sed -E 's#^[^/]+/[^/]+/##; s#@.*$##')
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
+            --jq '.workflows[] | select(.state == "active") | "\(.id) \(.path)"' |
+          while read -r id path; do
+            if [ "$path" != "$self_path" ]; then
+              echo "disabling $path"
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" || true
+            fi
+          done
+
+      - name: Push build branch
+        id: push
+        env:
+          BEFORE: ${{ steps.rebase.outputs.before }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [ "$sha" != "$BEFORE" ]; then
+            git push --force-with-lease="refs/heads/$BRANCH:$BEFORE" origin "HEAD:refs/heads/$BRANCH"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Save release notes
+        env:
+          NOTES: ${{ steps.rebase.outputs.notes }}
+        run: printf '%s\n' "$NOTES" > release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  build:
+    needs: [check, sync]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout rebased commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: transports/go.mod
+          cache-dependency-path: transports/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Build UI
+        run: make build-ui
+
+      - name: Build bifrost-http
+        working-directory: transports/bifrost-http
+        env:
+          GOWORK: "off"
+          CGO_ENABLED: "1"
+          VERSION: ${{ needs.check.outputs.release }}
+          OUT: bifrost-http-linux-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          go build -trimpath -tags "netgo,osusergo,sqlite_static" \
+            -ldflags "-s -w -buildid= -extldflags '-static' -X main.Version=${VERSION}" \
+            -o "$GITHUB_WORKSPACE/dist/$OUT" .
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum "$OUT" > "$OUT.sha256"
+          file "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bifrost-http-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [check, sync, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.check.outputs.release }}
+          SHA: ${{ needs.sync.outputs.sha }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$RELEASE" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi
+          gh release create "$RELEASE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "bifrost-http $RELEASE" \
+            --notes-file artifacts/release-notes/release-notes.md \
+            artifacts/bifrost-http-linux-*/*
