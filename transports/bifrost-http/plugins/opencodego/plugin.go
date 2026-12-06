@@ -25,6 +25,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ const PluginName = "opencode-go-router"
 
 const (
 	defaultProvider         = "opencode-go"
-	defaultModelsURL        = "https://opencode.ai/zen/go/v1/models"
+	defaultModelsURL        = "https://opencode.ai/inference/go/v1/models"
 	defaultMessagesProvider = "opencode-go-anthropic"
 	defaultGoogleProvider   = "opencode-go-google"
 	defaultSession          = "default"
@@ -54,8 +55,7 @@ type Config struct {
 	// Provider is the built-in OpenCode Go provider's name. Default "opencode-go".
 	Provider string `json:"provider,omitempty"`
 	// ModelsURL is the OpenCode Go model list. Default
-	// https://opencode.ai/zen/go/v1/models; set it to <base_url>/v1/models when
-	// the provider uses another base URL.
+	// https://opencode.ai/inference/go/v1/models.
 	ModelsURL string `json:"models_url,omitempty"`
 	// RefreshIntervalSeconds is how often the model list is re-fetched. Default 3600,
 	// the model catalog's default for re-fetching provider model lists.
@@ -131,17 +131,25 @@ func (c Config) resolve() *settings {
 	return s
 }
 
+// BaseURLFunc returns a provider's configured network base URL, "" when it
+// has none. The plugin uses it to warn when a provider points somewhere other
+// than where the model list says the provider's API family is served. It may be nil.
+type BaseURLFunc func(provider schemas.ModelProvider) string
+
 // KeysFunc returns a provider's configured keys. The plugin uses it to resolve
 // key-level model aliases and to authenticate the model-list fetch. It may be nil.
 type KeysFunc func(provider schemas.ModelProvider) []schemas.Key
 
 // Plugin implements schemas.LLMPlugin.
 type Plugin struct {
-	config atomic.Pointer[settings]
-	index  atomic.Pointer[modelIndex]
-	keys   KeysFunc
-	logger schemas.Logger
-	client *http.Client
+	config   atomic.Pointer[settings]
+	index    atomic.Pointer[modelIndex]
+	keys     KeysFunc
+	baseURLs BaseURLFunc
+	logger   schemas.Logger
+
+	lastBaseURLReport atomic.Pointer[string]
+	client            *http.Client
 
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
@@ -152,12 +160,13 @@ type Plugin struct {
 // timeout so a slow upstream cannot hold up start-up) and starts the refresh
 // loop. A failed first fetch is not an error: requests pass through unchanged
 // until a refresh succeeds.
-func Init(ctx context.Context, cfg Config, logger schemas.Logger, keys KeysFunc) (*Plugin, error) {
+func Init(ctx context.Context, cfg Config, logger schemas.Logger, keys KeysFunc, baseURLs BaseURLFunc) (*Plugin, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	p := &Plugin{
-		keys:   keys,
-		logger: logger,
-		client: &http.Client{Timeout: fetchTimeout, Transport: transport},
+		keys:     keys,
+		baseURLs: baseURLs,
+		logger:   logger,
+		client:   &http.Client{Timeout: fetchTimeout, Transport: transport},
 	}
 	p.fetchFunc = func(ctx context.Context, url, apiKey string) (*modelIndex, error) {
 		return fetchIndex(ctx, p.client, url, apiKey)
@@ -225,7 +234,85 @@ func (p *Plugin) refresh(ctx context.Context) error {
 	if p.logger != nil {
 		p.logger.Debug("opencode-go-router: loaded %d models", len(ix.models))
 	}
+	p.checkBaseURLs(cfg, ix)
 	return nil
+}
+
+// checkBaseURLs compares each provider's configured base URL with the base_url
+// the model list gives for the API family that provider serves, and logs the
+// mismatches. The report is logged again only when it changes.
+func (p *Plugin) checkBaseURLs(cfg *settings, ix *modelIndex) {
+	if p.baseURLs == nil || ix == nil {
+		return
+	}
+	var problems []string
+	for _, want := range expectedBaseURLs(cfg, ix) {
+		got := strings.TrimRight(strings.TrimSpace(p.baseURLs(want.provider)), "/")
+		// Paths are compared, not hosts, so a relay or proxy in front of OpenCode passes.
+		if got != "" && urlPath(got) == urlPath(want.baseURL) {
+			continue
+		}
+		if got == "" {
+			got = "(provider default)"
+		}
+		problems = append(problems, fmt.Sprintf("%s serves %s models, so its base_url should be %s, not %s", want.provider, want.family, want.baseURL, got))
+	}
+	report := strings.Join(problems, "; ")
+	if prev := p.lastBaseURLReport.Swap(&report); prev != nil && *prev == report {
+		return
+	}
+	if report != "" {
+		p.logWarn("opencode-go-router: %s", report)
+	}
+}
+
+func urlPath(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return strings.TrimRight(u.Path, "/")
+}
+
+type expectedBaseURL struct {
+	provider schemas.ModelProvider
+	family   string
+	baseURL  string
+}
+
+// expectedBaseURLs derives, from the model list, the base URL each provider
+// needs. The built-in provider and Anthropic append /v1/... to their base URL,
+// so the list's ".../v1" is trimmed for them; Gemini appends /models/... to
+// a base that already ends in /v1beta.
+func expectedBaseURLs(cfg *settings, ix *modelIndex) []expectedBaseURL {
+	type target struct {
+		provider schemas.ModelProvider
+		trimV1   bool
+	}
+	targets := map[apiRoute]target{
+		routeChat:      {cfg.provider, true},
+		routeResponses: {cfg.provider, true},
+		routeMessages:  {cfg.messagesProvider, true},
+		routeGoogle:    {cfg.googleProvider, false},
+	}
+	seen := map[schemas.ModelProvider]bool{}
+	var out []expectedBaseURL
+	for _, r := range []apiRoute{routeChat, routeResponses, routeMessages, routeGoogle} {
+		t := targets[r]
+		if t.provider == "" || seen[t.provider] {
+			continue
+		}
+		base := ix.baseURLFor(r)
+		if base == "" {
+			continue
+		}
+		if t.trimV1 {
+			base = strings.TrimSuffix(base, "/v1")
+		}
+		seen[t.provider] = true
+		out = append(out, expectedBaseURL{provider: t.provider, family: r.String(), baseURL: base})
+	}
+	return out
 }
 
 func (p *Plugin) logWarn(format string, args ...any) {
