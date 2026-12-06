@@ -25,7 +25,12 @@ func loadForkPlugin(ctx context.Context, name string, pluginConfig any, bifrostC
 		if ocConfig == nil {
 			ocConfig = &opencodego.Config{}
 		}
-		plugin, err := opencodego.Init(ctx, *ocConfig, logger, bifrostConfig.GetProviderKeys)
+		plugin, err := opencodego.Init(ctx, *ocConfig, logger, bifrostConfig.GetProviderKeys, func(provider schemas.ModelProvider) string {
+			if p, ok := bifrostConfig.LiveStore.Collections.Providers.Get(string(provider)); ok && p != nil && p.Config.NetworkConfig != nil {
+				return p.Config.NetworkConfig.BaseURL
+			}
+			return ""
+		})
 		return plugin, true, err
 	}
 	return nil, false, nil
