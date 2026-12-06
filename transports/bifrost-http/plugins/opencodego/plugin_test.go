@@ -11,16 +11,16 @@ import (
 
 const fixture = `{"object":"list","data":[
  {"id":"chat-model","name":"Chat Model","type":"chat","recommended_api":"chat-completions",
-  "api":{"chat-completions":{"base_url":"x"}},"limit":{"context":1000,"output":100},
+  "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}},"limit":{"context":1000,"output":100},
   "cost":{"text":{"input":{"price":0.15,"cache":{"read":0.003}},"output":{"price":0.6}},"multipliers":[{"factor":2}]},
   "modalities":{"input":["text","image/png","image/jpeg","application/pdf"],"output":["text"]},
   "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true,"effort":["low","high"]},"temperature":true}},
- {"id":"resp-model","name":"Responses Model","type":"chat","recommended_api":"responses","api":{"responses":{}},
+ {"id":"resp-model","name":"Responses Model","type":"chat","recommended_api":"responses","api":{"responses":{"base_url":"https://opencode.ai/inference/go/openai/v1"}},
   "limit":{"context":4000,"output":4000},"cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
- {"id":"msg-model","type":"chat","recommended_api":"messages","api":{"messages":{}},
+ {"id":"msg-model","type":"chat","recommended_api":"messages","api":{"messages":{"base_url":"https://opencode.ai/inference/go/anthropic/v1/"}},
   "cost":{"text":{"input":{"price":1.5,"cache":{"read":0.075,"write":{"1h":3,"5m":1.875}}},"output":{"price":4.5}}}},
  {"id":"broken-model","limit":"not-an-object"},
- {"id":"gem-model","type":"chat","recommended_api":"interactions","api":{"generate-content":{},"interactions":{}}},
+ {"id":"gem-model","type":"chat","recommended_api":"interactions","api":{"generate-content":{"base_url":"https://opencode.ai/inference/go/google/v1beta"},"interactions":{"base_url":"https://opencode.ai/inference/go/google/v1beta"}}},
  {"id":"emb-model","type":"embedding","recommended_api":"embeddings","api":{"embeddings":{}}}
 ]}`
 
@@ -336,5 +336,22 @@ func TestRouteFallbackOrder(t *testing.T) {
 	}
 	if r := ix.lookup("emb-model").route(); r != routeNone {
 		t.Fatalf("emb-model route = %v", r)
+	}
+}
+
+func TestExpectedBaseURLs(t *testing.T) {
+	got := expectedBaseURLs(Config{}.resolve(), testIndex(t))
+	want := map[schemas.ModelProvider]string{
+		"opencode-go":           "https://opencode.ai/inference/go/openai",
+		"opencode-go-anthropic": "https://opencode.ai/inference/go/anthropic",
+		"opencode-go-google":    "https://opencode.ai/inference/go/google/v1beta",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for _, e := range got {
+		if want[e.provider] != e.baseURL {
+			t.Fatalf("%s: base_url %q, want %q", e.provider, e.baseURL, want[e.provider])
+		}
 	}
 }

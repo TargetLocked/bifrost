@@ -51,7 +51,7 @@ Some models change price by time of day or context length. Their rows show the b
     "opencode-go": {
       "keys": [{ "name": "opencode-go-key", "value": "env.OPENCODE_API_KEY", "models": ["*"], "weight": 1.0,
                  "aliases": { "haiku": "claude-haiku-5-5" } }],
-      "network_config": { "base_url": "https://opencode.ai/zen/go" }
+      "network_config": { "base_url": "https://opencode.ai/inference/go/openai" }
     },
     "opencode-go-anthropic": {
       "custom_provider_config": {
@@ -59,7 +59,7 @@ Some models change price by time of day or context length. Their rows show the b
         "allowed_requests": { "list_models": false, "chat_completion": true, "chat_completion_stream": true,
                               "responses": true, "responses_stream": true, "count_tokens": true }
       },
-      "network_config": { "base_url": "https://opencode.ai/zen/go/anthropic" },
+      "network_config": { "base_url": "https://opencode.ai/inference/go/anthropic" },
       "keys": [{ "name": "opencode-go-anthropic-key", "value": "env.OPENCODE_API_KEY", "models": ["*"], "weight": 1.0 }]
     },
     "opencode-go-google": {
@@ -68,7 +68,7 @@ Some models change price by time of day or context length. Their rows show the b
         "allowed_requests": { "list_models": false, "chat_completion": true, "chat_completion_stream": true,
                               "responses": true, "responses_stream": true, "count_tokens": true }
       },
-      "network_config": { "base_url": "https://opencode.ai/zen/go/google/v1beta" },
+      "network_config": { "base_url": "https://opencode.ai/inference/go/google/v1beta" },
       "keys": [{ "name": "opencode-go-google-key", "value": "env.OPENCODE_API_KEY", "models": ["*"], "weight": 1.0 }]
     }
   },
@@ -77,7 +77,7 @@ Some models change price by time of day or context length. Their rows show the b
       "name": "opencode-go-router",
       "enabled": true,
       "config": {
-        "models_url": "https://opencode.ai/zen/go/v1/models",
+        "models_url": "https://opencode.ai/inference/go/v1/models",
         "refresh_interval_seconds": 600,
         "messages_provider": "opencode-go-anthropic",
         "google_provider": "opencode-go-google",
@@ -90,13 +90,31 @@ Some models change price by time of day or context length. Their rows show the b
 }
 ```
 
-Every field in the plugin's `config` is optional, and the values above are the defaults. Keep these in step:
+Every field in the plugin's `config` is optional, and the values above are the defaults.
 
-- **`models_url`:** set it to the built-in provider's `base_url` + `/v1/models`.
-- **Custom providers' `base_url`:** the same base, with `/anthropic` or `/google/v1beta` added.
+The base URLs follow OpenCode's [Inference API](https://opencode.ai/docs/console/api/inference/) under `https://opencode.ai/inference/go`. Bifrost appends to each base URL as follows:
+
+- **Built-in `opencode-go` provider:** appends `/v1/chat/completions`, `/v1/responses` and `/v1/models`, so its base URL needs the `/openai` family prefix. Bifrost's default base, `https://opencode.ai/zen/go`, is the old Zen path and must be overridden.
+- **Anthropic provider:** appends `/v1/messages`.
+- **Gemini provider:** appends `/models/<model>:generateContent`.
+
+After every model-list refresh, the plugin checks each provider's `base_url` path against the `base_url` the model list gives for that provider's API family. It logs a warning when they differ. Only paths are compared, so a relay or proxy in front of OpenCode doesn't trigger it.
+
+Also keep these in step:
+
 - **Key names:** must be unique across all providers.
 - **Virtual keys:** each one that uses OpenCode Go must also allow the two custom providers.
 - **`hide_routed_providers`:** removes the custom providers' own rows from `/v1/models`, since their models are already listed under `opencode-go`.
+
+## Managing it at runtime
+
+The plugins API, `POST /api/plugins` and `PUT /api/plugins/opencode-go-router`, creates, updates and disables the plugin without a path. Changes take effect immediately, without a restart.
+
+In the web UI:
+
+- **Plugins page:** once the plugin exists, its config JSON can be edited and it can be turned on or off there. The **Install plugin** form requires a path, so create the plugin from `config.json` or the API first.
+- **Providers page:** sets everything else, including the built-in provider's base URL, the two custom providers with base provider type, base URL and allowed requests, keys and key aliases.
+- **Virtual keys and routing rules pages:** set which providers each virtual key may use, and the virtual model slugs with their fallbacks.
 
 ## Notes
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -157,6 +158,21 @@ func (m *ocModel) route() apiRoute {
 	return routeNone
 }
 
+// apiBaseURL returns the base_url the model list gives for one of the model's APIs.
+func (m *ocModel) apiBaseURL(api string) string {
+	raw, ok := m.API[api]
+	if !ok {
+		return ""
+	}
+	var entry struct {
+		BaseURL string `json:"base_url"`
+	}
+	if json.Unmarshal(raw, &entry) != nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(entry.BaseURL), "/")
+}
+
 // conditionalPricing reports whether the model's price changes with time of day
 // or context length, which the flat per-token pricing fields cannot express.
 func (m *ocModel) conditionalPricing() bool {
@@ -178,6 +194,33 @@ func (m *ocModel) conditionalPricing() bool {
 type modelIndex struct {
 	models    map[string]*ocModel
 	fetchedAt time.Time
+}
+
+// baseURLFor returns the base_url models routed to r are served on, taken from
+// the first model (by ID) that is routed there and lists one.
+func (ix *modelIndex) baseURLFor(r apiRoute) string {
+	if ix == nil {
+		return ""
+	}
+	ids := make([]string, 0, len(ix.models))
+	for id := range ix.models {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		m := ix.models[id]
+		if m.route() != r {
+			continue
+		}
+		for api := range m.API {
+			if routeFromAPI(api) == r {
+				if u := m.apiBaseURL(api); u != "" {
+					return u
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (ix *modelIndex) lookup(id string) *ocModel {
