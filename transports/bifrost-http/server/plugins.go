@@ -204,6 +204,9 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 		return modelcatalogresolver.Init(bifrostConfig.ModelCatalog, logger)
 
 	default:
+		if plugin, ok, err := loadForkPlugin(ctx, name, pluginConfig, bifrostConfig); ok { // fork: server/forkplugins.go
+			return plugin, err
+		}
 		return nil, fmt.Errorf("unknown built-in plugin: %s", name)
 	}
 }
