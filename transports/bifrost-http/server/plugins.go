@@ -19,6 +19,7 @@ import (
 	"github.com/maximhq/bifrost/plugins/telemetry"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
+	"github.com/maximhq/bifrost/transports/v2/bifrost-http/plugins/opencodego"
 )
 
 // InferPluginTypes determines which interface types a plugin implements
@@ -202,6 +203,17 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 
 	case modelcatalogresolver.PluginName:
 		return modelcatalogresolver.Init(bifrostConfig.ModelCatalog, logger)
+
+	// Not a built-in: enabled from config.json "plugins" like a custom plugin, without a path.
+	case opencodego.PluginName:
+		ocConfig, err := MarshalPluginConfig[opencodego.Config](pluginConfig)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal %s plugin config: %w", opencodego.PluginName, err)
+		}
+		if ocConfig == nil {
+			ocConfig = &opencodego.Config{}
+		}
+		return opencodego.Init(ctx, *ocConfig, logger, bifrostConfig.GetProviderKeys)
 
 	default:
 		return nil, fmt.Errorf("unknown built-in plugin: %s", name)
