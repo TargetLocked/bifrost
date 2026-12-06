@@ -1,25 +1,28 @@
-# Keeps the `build` branch rebased on the latest upstream Bifrost release and
-# publishes a GitHub release that holds only the bifrost-http binaries.
+# Keeps the `build` branch (upstream Bifrost plus this fork's own commits, such
+# as in-tree plugins) rebased on the latest upstream release, and publishes a
+# GitHub release that holds only the bifrost-http binaries.
 #
 #   1. check:   find the newest upstream transports/vX.Y.Z tag; stop if a
 #               release for it already exists here (unless forced).
-#   2. sync:    rebase this fork's own commits on `build` onto that tag, run the
-#               opencode-go-router tests, force-push `build`.
+#   2. sync:    rebase this fork's own commits on `build` onto that tag, test
+#               the fork's plugins (transports/bifrost-http/plugins/...),
+#               force-push `build`.
 #   3. build:   build static linux/amd64 and linux/arm64 bifrost-http binaries
 #               the way upstream's release does (UI embedded, GOWORK=off).
-#   4. release: create release <upstream version>-opencode with those binaries.
+#   4. release: create release <upstream version>-fork with those binaries.
 #
 # Setup (once):
 #   - Settings > General: make `build` the default branch. Scheduled workflows
 #     only run from the default branch.
 #   - Add a secret BUILD_PUSH_TOKEN: a fine-grained token for this repository
 #     with Contents: read and write and Workflows: read and write. The rebase
-#     carries upstream's workflow changes, and the built-in GITHUB_TOKEN may not
-#     push commits that touch .github/workflows.
+#     carries upstream's workflow changes, and GITHUB_TOKEN can never get the
+#     workflows permission (the repository's "Read and write permissions"
+#     setting does not include it), so it may not push them.
 #
 # On a rebase conflict the run fails and `build` is left untouched; resolve it
 # by hand (git rebase --onto <new tag> <old tag> build) and push, then re-run.
-name: Upstream release build
+name: Fork build
 
 on:
   schedule:
@@ -41,13 +44,13 @@ permissions:
   actions: write
 
 concurrency:
-  group: upstream-release-build
+  group: fork-build
   cancel-in-progress: false
 
 env:
   UPSTREAM_URL: https://github.com/maximhq/bifrost
   BRANCH: build
-  RELEASE_SUFFIX: -opencode
+  RELEASE_SUFFIX: -fork
 
 jobs:
   check:
@@ -149,7 +152,7 @@ jobs:
           go-version-file: transports/go.mod
           cache-dependency-path: transports/go.sum
 
-      - name: Test fork plugins
+      - name: Test fork plugins and their registration
         working-directory: transports
         env:
           GOWORK: "off"
