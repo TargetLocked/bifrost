@@ -100,7 +100,7 @@ jobs:
       sha: ${{ steps.push.outputs.sha }}
     steps:
       - name: Checkout build branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.BRANCH }}
           fetch-depth: 0
@@ -147,7 +147,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: transports/go.mod
           cache-dependency-path: transports/go.sum
@@ -162,7 +162,7 @@ jobs:
           go test -count=1 -run TestForkPlugins ./bifrost-http/server/
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
@@ -211,7 +211,7 @@ jobs:
           NOTES: ${{ steps.rebase.outputs.notes }}
         run: printf '%s\n' "$NOTES" > release-notes.md
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: release-notes.md
@@ -229,18 +229,18 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout rebased commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.sync.outputs.sha }}
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: transports/go.mod
           cache-dependency-path: transports/go.sum
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
@@ -263,7 +263,7 @@ jobs:
           sha256sum "$OUT" > "$OUT.sha256"
           file "$OUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bifrost-http-linux-${{ matrix.arch }}
           path: dist/*
@@ -273,7 +273,7 @@ jobs:
     needs: [check, sync, build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
 
