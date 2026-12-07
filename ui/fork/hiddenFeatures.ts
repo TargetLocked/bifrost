@@ -53,3 +53,26 @@ export const ENTERPRISE_CONNECTORS = ["datadog", "bigquery", "kafka", "pubsub", 
 export function isOSSConnector(connector: { id: string; disabled?: boolean }): boolean {
 	return !connector.disabled && !ENTERPRISE_CONNECTORS.includes(connector.id);
 }
+/**
+ * Inserts entry right after the item with id afterId, wherever it sits in the tree.
+ * When afterId is gone (upstream renamed it), the entry goes at the end of the parent
+ * named by fallbackParentId, or at the top level, so it never silently disappears.
+ */
+export function insertNavItem(items: NavItem[], afterId: string, entry: NavItem, fallbackParentId?: string): NavItem[] {
+	const insert = (list: NavItem[]): [NavItem[], boolean] => {
+		const i = list.findIndex((item) => item.id === afterId);
+		if (i !== -1) return [[...list.slice(0, i + 1), entry, ...list.slice(i + 1)], true];
+		for (let j = 0; j < list.length; j++) {
+			const subItems = list[j].subItems;
+			if (!subItems) continue;
+			const [next, done] = insert(subItems);
+			if (done) return [list.map((item, k) => (k === j ? { ...item, subItems: next } : item)), true];
+		}
+		return [list, false];
+	};
+	const [out, done] = insert(items);
+	if (done) return out;
+	const parent = fallbackParentId ? items.findIndex((item) => item.id === fallbackParentId) : -1;
+	if (parent === -1) return [...items, entry];
+	return items.map((item, k) => (k === parent ? { ...item, subItems: [...(item.subItems ?? []), entry] } : item));
+}
