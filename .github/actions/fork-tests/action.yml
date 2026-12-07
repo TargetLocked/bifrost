@@ -1,0 +1,38 @@
+# The fork's own tests: its in-tree plugins and their registration, and its UI
+# changes (alias panel, hidden enterprise features) with the upstream files
+# they touch. Used by fork-build.yml before every release: by the sync job
+# before it pushes a rebase, and by the test job for fork-only changes.
+name: Fork tests
+description: Test the fork's plugins and UI changes in the checked-out tree.
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: transports/go.mod
+        cache-dependency-path: transports/go.sum
+
+    - name: Test fork plugins and their registration
+      shell: bash
+      working-directory: transports
+      env:
+        GOWORK: "off"
+      run: |
+        go vet ./bifrost-http/plugins/... ./bifrost-http/server/
+        go test -count=1 ./bifrost-http/plugins/...
+        go test -count=1 -run TestForkPlugins ./bifrost-http/server/
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+
+    - name: Test fork UI
+      shell: bash
+      working-directory: ui
+      run: |
+        npm ci --no-audit --no-fund
+        npx vite build
+        npx tsc --noEmit
+        npx vitest run app/workspace/aliases fork
