@@ -1,3 +1,4 @@
+import { useForkProviderTabs } from "@/fork/providerTabs"; // fork: extra tabs, see fork/providerTabs.tsx
 import Provider from "@/components/provider";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -108,6 +109,7 @@ const availableTabs = (
 };
 
 export default function ProviderConfigSheet({ show, onCancel, provider }: Props) {
+	const forkTabs = useForkProviderTabs(provider, show); // fork
 	const { t } = useTranslation("models");
 	const [selectedTab, setSelectedTab] = useState<string | undefined>(undefined);
 	const hasGovernanceAccess = useRbac(RbacResource.Governance, RbacOperation.View);
@@ -155,6 +157,7 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 							    no longer needs to scroll horizontally. */}
 							<div className="mb-4 w-full">
 								<TabsList className="h-10 w-max min-w-full justify-start rounded-tl-sm rounded-tr-sm rounded-br-none rounded-bl-none">
+									{forkTabs.trigger}
 									{tabs.map((tab) => (
 										<TabsTrigger
 											key={tab.id}
@@ -167,6 +170,7 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 									))}
 								</TabsList>
 							</div>
+							{forkTabs.panel}
 							<TabsContent value="api-structure">
 								<ApiStructureFormFragment provider={provider} />
 							</TabsContent>
