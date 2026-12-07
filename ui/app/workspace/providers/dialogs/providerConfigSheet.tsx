@@ -22,6 +22,10 @@ import { PerformanceFormFragment } from "../fragments/performanceFormFragment";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { passthroughRoutePrefix } from "../fragments/passthroughForm.utils";
+// fork: OpenCode Go router settings tab.
+import { OpenCodeGoFormFragment } from "../fragments/opencodeGoFormFragment";
+import { isOpenCodeGoProvider, OPENCODE_GO_PLUGIN } from "@/fork/opencodeGo";
+import { useGetPluginsQuery } from "@/lib/store/apis/pluginsApi";
 
 interface Props {
 	show: boolean;
@@ -116,9 +120,16 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 	const hasBetaHeaders = ANTHROPIC_FAMILY_PROVIDERS.includes(provider.name.toLowerCase()) || sendsTypesafeHeaders(provider);
 	const hasPassthrough = passthroughRoutePrefix(provider) !== undefined;
 
+	// fork: the OpenCode Go provider gets a tab for the opencode-go-router plugin.
+	const { data: plugins } = useGetPluginsQuery(undefined, { skip: !show });
+	const openCodeGoConfig = plugins?.find((p) => p.name === OPENCODE_GO_PLUGIN)?.config;
+	const hasOpenCodeGo = isOpenCodeGoProvider(provider, openCodeGoConfig);
+
 	const tabs = useMemo(() => {
-		return availableTabs(hasCustomProviderConfig, hasGovernanceAccess, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, t);
-	}, [hasCustomProviderConfig, hasGovernanceAccess, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, t]);
+		const base = availableTabs(hasCustomProviderConfig, hasGovernanceAccess, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, t);
+		// First, so the tab bar never folds it into its overflow menu.
+		return hasOpenCodeGo ? [{ id: "opencode-go", label: "OpenCode Go" /* i18n-ignore: product name */ }, ...base] : base;
+	}, [hasCustomProviderConfig, hasGovernanceAccess, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, hasOpenCodeGo, t]);
 
 	useEffect(() => {
 		setSelectedTab((previousTab) => {
@@ -202,6 +213,10 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 							</TabsContent>
 							<TabsContent value="debugging">
 								<DebuggingFormFragment provider={provider} />
+							</TabsContent>
+							{/* fork */}
+							<TabsContent value="opencode-go">
+								<OpenCodeGoFormFragment provider={provider} />
 							</TabsContent>
 						</Tabs>
 					</div>
