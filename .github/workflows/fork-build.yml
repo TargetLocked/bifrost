@@ -2,9 +2,15 @@
 # as in-tree plugins) rebased on the latest upstream release, and publishes a
 # GitHub release that holds only the bifrost-http binaries.
 #
-#   1. check:   find the newest upstream transports/vX.Y.Z tag; stop if a
-#               release for it already exists here (unless forced).
-#   2. sync:    rebase this fork's own commits on `build` onto that tag, test
+#   1. check:   find the newest upstream transports/vX.Y.Z tag and pick a mode:
+#               - full:      no release for it here yet (or forced): sync,
+#                            build and release.
+#               - fork-only: the release exists, but `build` has gained fork
+#                            commits since, still on the same upstream tag:
+#                            skip sync, build `build` as it is and replace
+#                            the release.
+#               - none:      the release already matches `build`: stop.
+#   2. sync:    (full only) rebase this fork's own commits on `build` onto that tag, test
 #               the fork's plugins (transports/bifrost-http/plugins/...),
 #               force-push `build`.
 #   3. build:   build static linux/amd64 and linux/arm64 bifrost-http binaries
@@ -59,7 +65,8 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
       release: ${{ steps.resolve.outputs.release }}
-      needed: ${{ steps.resolve.outputs.needed }}
+      mode: ${{ steps.resolve.outputs.mode }}
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - name: Resolve upstream release
         id: resolve
@@ -80,21 +87,52 @@ jobs:
           fi
           version="${tag#transports/}"
           release="${version}${RELEASE_SUFFIX}"
-          needed=true
-          if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "$FORCE" != "true" ]; then
-            needed=false
+          mode=full
+          sha=""
+          if [ "$FORCE" != "true" ] && gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release" >/dev/null 2>&1; then
+            # The release exists. Rebuild it without a sync only when `build`
+            # has moved past the release's commit while still sitting on this
+            # upstream tag, i.e. the only new commits are the fork's own.
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)
+            released=$(gh api "repos/$GITHUB_REPOSITORY/commits/$release" --jq .sha)
+            mode=none
+            if [ "$head" != "$released" ]; then
+              tag_sha=$(git ls-remote "$UPSTREAM_URL" "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n1 | cut -f1)
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$tag_sha...$head" --jq .status 2>/dev/null || echo unknown)
+              if [ "$status" = "ahead" ]; then
+                mode=fork-only
+                sha="$head"
+                {
+                  echo "Bifrost [${tag}](${UPSTREAM_URL}/releases/tag/${tag}) with this fork's commits:"
+                  echo
+                  gh api "repos/$GITHUB_REPOSITORY/compare/$tag_sha...$head" \
+                    --jq '.commits[] | "- \(.commit.message | split("\n")[0]) (\(.sha[0:9]))"'
+                } > release-notes.md
+              else
+                echo "::warning::$BRANCH ($head) is not on $tag (compare: $status); running a full sync"
+                mode=full
+              fi
+            fi
           fi
-          echo "Upstream: $tag -> release $release (needed: $needed)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Upstream: $tag -> release $release (mode: $mode)" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "tag=$tag"
             echo "version=$version"
             echo "release=$release"
-            echo "needed=$needed"
+            echo "mode=$mode"
+            echo "sha=$sha"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Save release notes
+        if: steps.resolve.outputs.mode == 'fork-only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
 
   sync:
     needs: check
-    if: needs.check.outputs.needed == 'true'
+    if: needs.check.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.push.outputs.sha }}
@@ -216,8 +254,16 @@ jobs:
           name: release-notes
           path: release-notes.md
 
+  # Runs after a sync, or straight after check for fork-only changes (sync
+  # skipped), so it cannot rely on the default success() condition.
   build:
     needs: [check, sync]
+    if: >-
+      !cancelled()
+      && needs.check.result == 'success'
+      && needs.check.outputs.mode != 'none'
+      && (needs.sync.result == 'success'
+          || (needs.sync.result == 'skipped' && needs.check.outputs.mode == 'fork-only'))
     strategy:
       fail-fast: true
       matrix:
@@ -231,7 +277,7 @@ jobs:
       - name: Checkout rebased commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.sync.outputs.sha }}
+          ref: ${{ needs.sync.outputs.sha || needs.check.outputs.sha }}
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -271,6 +317,7 @@ jobs:
 
   release:
     needs: [check, sync, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
@@ -281,7 +328,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ needs.check.outputs.release }}
-          SHA: ${{ needs.sync.outputs.sha }}
+          SHA: ${{ needs.sync.outputs.sha || needs.check.outputs.sha }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
