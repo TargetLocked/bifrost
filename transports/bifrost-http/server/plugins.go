@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	configstoreTables "github.com/maximhq/bifrost/framework/configstore/tables"
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
@@ -19,6 +20,7 @@ import (
 	"github.com/maximhq/bifrost/plugins/telemetry"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
+	"github.com/maximhq/bifrost/transports/v2/bifrost-http/plugins/aliascatalog"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/plugins/opencodego"
 )
 
@@ -224,6 +226,25 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 			return ""
 		}
 		return opencodego.Init(ctx, *ocConfig, logger, keys, baseURL)
+
+	// Not a built-in either: lists routing-rule aliases in /v1/models.
+	case aliascatalog.PluginName:
+		acConfig, err := MarshalPluginConfig[aliascatalog.Config](pluginConfig)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal %s plugin config: %w", aliascatalog.PluginName, err)
+		}
+		if acConfig == nil {
+			acConfig = &aliascatalog.Config{}
+		}
+		// Looked up per listing: the routing plugin is replaced when its config is reloaded.
+		rules := func(ctx context.Context) []*configstoreTables.TableRoutingRule {
+			rp, err := lib.FindPluginAs[*routing.RoutingPlugin](bifrostConfig, routing.PluginName)
+			if err != nil || rp == nil || rp.GetRuleStore() == nil {
+				return nil
+			}
+			return rp.GetRuleStore().GetAllRules(ctx)
+		}
+		return aliascatalog.Init(*acConfig, rules), nil
 
 	default:
 		return nil, fmt.Errorf("unknown built-in plugin: %s", name)

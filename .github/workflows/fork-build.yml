@@ -160,6 +160,21 @@ jobs:
           go vet ./bifrost-http/plugins/... ./bifrost-http/server/
           go test -count=1 ./bifrost-http/plugins/...
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # The fork's UI changes (alias panel, hidden enterprise features) and the
+      # upstream files they touch: build, typecheck and test before pushing.
+      - name: Test fork UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npx vite build
+          npx tsc --noEmit
+          npx vitest run app/workspace/aliases fork
+
       # Upstream's workflows come along with the rebase. Keep only this one
       # enabled so pushes and schedules here do not run upstream's CI.
       - name: Disable upstream workflows

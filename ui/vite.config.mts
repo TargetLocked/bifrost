@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { enterpriseOverlay } from "./fork/viteOverlay";
 import { renderBuiltUrl } from "./lib/utils/builtUrl";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,8 @@ export default defineConfig({
 			routeFileIgnorePattern: "^(?!layout\\.tsx$|__root\\.tsx$).+\\.(tsx|ts|jsx|js)$",
 			autoCodeSplitting: true,
 		}),
+		// fork: OSS-only overrides of the enterprise fallbacks (fork/enterprise).
+		enterpriseOverlay(__dirname, !isEnterpriseBuild),
 		react(),
 		tailwindcss(),
 	],

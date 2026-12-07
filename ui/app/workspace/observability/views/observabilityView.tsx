@@ -1,3 +1,5 @@
+import { isOSSConnector } from "@/fork/hiddenFeatures";
+import { IS_ENTERPRISE } from "@/lib/constants/config";
 import FullPageLoader from "@/components/fullPageLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -112,7 +114,11 @@ export default function ObservabilityView() {
 	const { resolvedTheme } = useTheme();
 	const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
-	const supportedPlatforms = useMemo(() => supportedPlatformsList(resolvedTheme || "light"), [resolvedTheme]);
+	// fork: the OSS build drops connectors it cannot run (fork/hiddenFeatures.ts).
+	const supportedPlatforms = useMemo(
+		() => supportedPlatformsList(resolvedTheme || "light").filter((p) => IS_ENTERPRISE || isOSSConnector(p)),
+		[resolvedTheme],
+	);
 
 	// Map UI tab IDs to actual plugin names (prometheus tab uses telemetry plugin)
 	const getPluginNameForTab = (tabId: string) => (tabId === "prometheus" ? "telemetry" : tabId);
