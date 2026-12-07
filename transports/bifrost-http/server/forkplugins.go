@@ -10,7 +10,10 @@ import (
 	"fmt"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	configstoreTables "github.com/maximhq/bifrost/framework/configstore/tables"
+	"github.com/maximhq/bifrost/plugins/routing"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
+	"github.com/maximhq/bifrost/transports/v2/bifrost-http/plugins/aliascatalog"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/plugins/opencodego"
 )
 
@@ -37,6 +40,24 @@ func loadForkPlugin(ctx context.Context, name string, pluginConfig any, bifrostC
 		}
 		plugin, err := opencodego.Init(ctx, *ocConfig, logger, keys, baseURL)
 		return plugin, true, err
+
+	case aliascatalog.PluginName:
+		acConfig, err := MarshalPluginConfig[aliascatalog.Config](pluginConfig)
+		if err != nil {
+			return nil, true, fmt.Errorf("failed to marshal %s plugin config: %w", aliascatalog.PluginName, err)
+		}
+		if acConfig == nil {
+			acConfig = &aliascatalog.Config{}
+		}
+		// Looked up per listing: the routing plugin is replaced when its config is reloaded.
+		rules := func(ctx context.Context) []*configstoreTables.TableRoutingRule {
+			rp, err := lib.FindPluginAs[*routing.RoutingPlugin](bifrostConfig, routing.PluginName)
+			if err != nil || rp == nil || rp.GetRuleStore() == nil {
+				return nil
+			}
+			return rp.GetRuleStore().GetAllRules(ctx)
+		}
+		return aliascatalog.Init(*acConfig, rules), true, nil
 	}
 	return nil, false, nil
 }
