@@ -7,12 +7,13 @@
 #                            build and release.
 #               - fork-only: the release exists, but `build` has gained fork
 #                            commits since, still on the same upstream tag:
-#                            skip sync, build `build` as it is and replace
-#                            the release.
+#                            skip sync, test and build `build` as it is and
+#                            replace the release.
 #               - none:      the release already matches `build`: stop.
-#   2. sync:    (full only) rebase this fork's own commits on `build` onto that tag, test
-#               the fork's plugins (transports/bifrost-http/plugins/...),
-#               force-push `build`.
+#   2. sync:    (full only) rebase this fork's own commits on `build` onto
+#               that tag, run the fork tests (.github/actions/fork-tests:
+#               plugins and UI), force-push `build`.
+#      test:    (fork-only) run the same fork tests on `build` as it is.
 #   3. build:   build static linux/amd64 and linux/arm64 bifrost-http binaries
 #               the way upstream's release does (UI embedded, GOWORK=off).
 #   4. release: create release <upstream version>-fork with those binaries.
@@ -184,35 +185,9 @@ jobs:
             echo NOTES_EOF
           } >> "$GITHUB_OUTPUT"
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: transports/go.mod
-          cache-dependency-path: transports/go.sum
-
-      - name: Test fork plugins and their registration
-        working-directory: transports
-        env:
-          GOWORK: "off"
-        run: |
-          go vet ./bifrost-http/plugins/... ./bifrost-http/server/
-          go test -count=1 ./bifrost-http/plugins/...
-          go test -count=1 -run TestForkPlugins ./bifrost-http/server/
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-
-      # The fork's UI changes (alias panel, hidden enterprise features) and the
-      # upstream files they touch: build, typecheck and test before pushing.
-      - name: Test fork UI
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npx vite build
-          npx tsc --noEmit
-          npx vitest run app/workspace/aliases fork
+      # Test the rebased tree before pushing it.
+      - name: Fork tests
+        uses: ./.github/actions/fork-tests
 
       # Upstream's workflows come along with the rebase. Keep only this one
       # enabled so pushes and schedules here do not run upstream's CI.
@@ -254,16 +229,29 @@ jobs:
           name: release-notes
           path: release-notes.md
 
-  # Runs after a sync, or straight after check for fork-only changes (sync
-  # skipped), so it cannot rely on the default success() condition.
+  # Fork-only changes skip sync, so test `build` as it is here instead.
+  test:
+    needs: check
+    if: needs.check.outputs.mode == 'fork-only'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout build commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
+      - name: Fork tests
+        uses: ./.github/actions/fork-tests
+
+  # Runs after sync (full) or after test (fork-only); the other one is
+  # skipped, so this cannot rely on the default success() condition.
   build:
-    needs: [check, sync]
+    needs: [check, sync, test]
     if: >-
       !cancelled()
       && needs.check.result == 'success'
-      && needs.check.outputs.mode != 'none'
-      && (needs.sync.result == 'success'
-          || (needs.sync.result == 'skipped' && needs.check.outputs.mode == 'fork-only'))
+      && ((needs.check.outputs.mode == 'full' && needs.sync.result == 'success')
+          || (needs.check.outputs.mode == 'fork-only' && needs.test.result == 'success'))
     strategy:
       fail-fast: true
       matrix:
@@ -316,7 +304,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [check, sync, build]
+    needs: [check, sync, test, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
