@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { getErrorMessage } from "@/lib/store";
 import { useListFeatureFlagsQuery, useUpdateFeatureFlagMutation } from "@/lib/store/apis/featureFlagsApi";
 import type { FeatureFlagStatus } from "@/lib/types/featureFlag";
+import { IS_ENTERPRISE } from "@/lib/constants/config";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { Crown, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +18,8 @@ export default function FeatureFlagsView() {
 	const { data, isLoading, isError, error } = useListFeatureFlagsQuery();
 	const [updateFeatureFlag] = useUpdateFeatureFlagMutation();
 
-	const flags = data?.flags ?? [];
+	// fork: the OSS build hides enterprise-only flags instead of listing them locked.
+	const flags = (data?.flags ?? []).filter((flag) => IS_ENTERPRISE || !flag.enterprise_only);
 
 	async function handleToggle(flag: FeatureFlagStatus, checked: boolean) {
 		try {
