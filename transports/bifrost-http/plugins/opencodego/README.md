@@ -4,6 +4,8 @@ A Bifrost plugin for OpenCode Go. It sends each model to the API OpenCode serves
 
 It is compiled into `bifrost-http` and turned on from `config.json`. It has no path because it is not a `.so` file.
 
+In the web UI, the OpenCode Go provider's configuration has an **OpenCode Go** tab. It turns the plugin on, edits every setting below and shows the plugin's status. The Plugins page does not list it, since that page only lists `.so` plugins.
+
 ## What it does
 
 The plugin reads OpenCode Go's model list at start-up and then every `refresh_interval_seconds`. It keeps the list in memory only. When a refresh fails, it keeps using the last list it fetched. If the first fetch fails, requests pass through unchanged until a fetch succeeds.
