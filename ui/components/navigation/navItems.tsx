@@ -45,7 +45,6 @@ import {
 	Split,
 	SquareKanban,
 	SquareTerminal,
-	Tags,
 	Telescope,
 	ToolCase,
 	TrendingUp,
@@ -60,7 +59,6 @@ import {
 
 import { WarpIcon } from "@/components/ui/icons";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
-import { pruneEnterpriseOnly } from "@/fork/hiddenFeatures";
 import { IS_ENTERPRISE } from "@/lib/constants/config";
 import { FEATURE_FLAGS } from "@/lib/constants/featureFlags";
 import { useGetCoreConfigQuery } from "@/lib/store";
@@ -121,13 +119,6 @@ export function WarpNavIcon({ className, ...props }: React.SVGProps<SVGSVGElemen
  * this, so a page added here shows up in both.
  */
 export function useNavItems(): NavItem[] {
-	// fork: the OSS build hides enterprise-only features instead of upselling them (fork/hiddenFeatures.ts).
-	const items = useNavItemsUnpruned();
-	return useMemo(() => (IS_ENTERPRISE ? items : pruneEnterpriseOnly(items)), [items]);
-}
-
-/** The full navigation tree, enterpriseOnly entries included. */
-export function useNavItemsUnpruned(): NavItem[] {
 	const { t, i18n } = useTranslation("shell");
 	const hasLogsAccess = useRbac(RbacResource.Logs, RbacOperation.View);
 	const hasObservabilityAccess = useRbac(RbacResource.Observability, RbacOperation.View);
@@ -303,14 +294,6 @@ export function useNavItemsUnpruned(): NavItem[] {
 						title: t("nav.routingRules"),
 						url: "/workspace/routing-rules",
 						icon: Network,
-						hasAccess: hasRoutingRulesAccess,
-					},
-					// fork: alias panel (app/workspace/aliases); English-only title
-					{
-						id: "models.aliases",
-						title: "Aliases", // i18n-ignore
-						url: "/workspace/aliases",
-						icon: Tags,
 						hasAccess: hasRoutingRulesAccess,
 					},
 					{

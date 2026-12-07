@@ -27,7 +27,7 @@ export default defineConfig({
 			routeFileIgnorePattern: "^(?!layout\\.tsx$|__root\\.tsx$).+\\.(tsx|ts|jsx|js)$",
 			autoCodeSplitting: true,
 		}),
-		// fork: OSS-only overrides of the enterprise fallbacks (fork/enterprise).
+		// fork: build-time replacements of upstream modules (fork/viteOverlay.ts).
 		enterpriseOverlay(__dirname, !isEnterpriseBuild),
 		react(),
 		tailwindcss(),

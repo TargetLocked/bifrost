@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NavItem } from "@/components/navigation/navItem";
-import { hiddenRoutes, isHiddenPath, isOSSConnector, pruneEnterpriseOnly } from "./hiddenFeatures";
+import { hiddenRoutes, insertNavItem, isHiddenPath, isOSSConnector, pruneEnterpriseOnly } from "./hiddenFeatures";
 
 const Icon = () => null;
 const item = (id: string, url: string, extra: Partial<NavItem> = {}): NavItem => ({
@@ -61,5 +61,33 @@ describe("isOSSConnector", () => {
 		expect(isOSSConnector({ id: "otel" })).toBe(true);
 		expect(isOSSConnector({ id: "datadog" })).toBe(false);
 		expect(isOSSConnector({ id: "newrelic", disabled: true })).toBe(false);
+	});
+});
+describe("insertNavItem", () => {
+	const icon = (() => null) as never;
+	const item = (id: string, subItems?: NavItem[]): NavItem => ({ id, title: id, url: "/" + id, icon, hasAccess: true, subItems });
+	const tree = [item("a"), item("models", [item("models.routing-rules"), item("models.complexity-router")])];
+	const ids = (items: NavItem[]): unknown => items.map((i) => (i.subItems ? [i.id, ids(i.subItems)] : i.id));
+
+	it("places the entry after its anchor, at any depth", () => {
+		expect(ids(insertNavItem(tree, "models.routing-rules", item("models.aliases")))).toEqual([
+			"a",
+			["models", ["models.routing-rules", "models.aliases", "models.complexity-router"]],
+		]);
+	});
+	it("falls back to the end of the parent, then the top level, when the anchor is gone", () => {
+		expect(ids(insertNavItem(tree, "gone", item("x"), "models"))).toEqual([
+			"a",
+			["models", ["models.routing-rules", "models.complexity-router", "x"]],
+		]);
+		expect(ids(insertNavItem(tree, "gone", item("x"), "also-gone"))).toEqual([
+			"a",
+			["models", ["models.routing-rules", "models.complexity-router"]],
+			"x",
+		]);
+	});
+	it("does not change the input", () => {
+		insertNavItem(tree, "models.routing-rules", item("y"));
+		expect(tree[1].subItems).toHaveLength(2);
 	});
 });

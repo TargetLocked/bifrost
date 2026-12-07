@@ -159,6 +159,7 @@ jobs:
         run: |
           go vet ./bifrost-http/plugins/... ./bifrost-http/server/
           go test -count=1 ./bifrost-http/plugins/...
+          go test -count=1 -run TestForkPlugins ./bifrost-http/server/
 
       - name: Set up Node.js
         uses: actions/setup-node@v7

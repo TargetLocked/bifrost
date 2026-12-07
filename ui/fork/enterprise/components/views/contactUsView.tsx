@@ -1,7 +1,7 @@
 // Fork overlay for app/_fallbacks/enterprise/components/views/contactUsView.tsx.
 // Every OSS enterprise upsell renders through that view. Here it renders nothing,
 // and when it is the whole page of a hidden route it sends the visitor away.
-import { useNavItemsUnpruned } from "@/components/navigation/navItems";
+import { useNavItemsUnpruned } from "@/fork/navItems";
 import { Navigate, useLocation } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { HIDDEN_ROUTE_REDIRECT, hiddenRoutes, isHiddenPath } from "../../../hiddenFeatures";
