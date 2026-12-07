@@ -69,6 +69,12 @@ describe("module overrides", () => {
 	it("the nav wrapper replaces a hook upstream still exports", () => {
 		expect(exportedNames(read("components/navigation/navItems.tsx")).has("useNavItems")).toBe(true);
 	});
+
+	it("the nav ids the Aliases entry is placed by still exist", () => {
+		const source = read("components/navigation/navItems.tsx");
+		expect(source).toContain('id: "models.routing-rules"');
+		expect(source).toContain('id: "models"');
+	});
 });
 
 describe("exportedNames", () => {
