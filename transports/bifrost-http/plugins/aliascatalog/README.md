@@ -18,6 +18,8 @@ An alias is a routing rule of one fixed shape:
 
 The Aliases page edits an alias as one ordered list of models: the first is saved as the only target, the rest as `fallbacks`. An alias that splits traffic over several weighted targets still routes and is still listed, but is edited on the Routing Rules page.
 
+**Sort providers** on that page applies one provider order to every alias at once: each alias's models are sorted to match, and models of the same provider keep their order.
+
 The routing engine does all the routing. This plugin only makes the slugs visible to clients that discover models through the list endpoint.
 
 The `provider == ""` condition limits the rule to the bare slug. A request for `openrouter/<slug>` names its provider, so it skips the alias and goes where it names.

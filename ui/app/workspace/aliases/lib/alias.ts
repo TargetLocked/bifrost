@@ -149,12 +149,50 @@ export function validateAlias(alias: Alias, rules: RoutingRule[]): AliasValidati
 	return errors;
 }
 
-export function aliasToRuleRequest(alias: Alias, priority: number): CreateRoutingRuleRequest {
+/** Moves one item, keeping the others in order. */
+export function moveItem<T>(items: T[], from: number, to: number): T[] {
+	const next = [...items];
+	next.splice(to, 0, ...next.splice(from, 1));
+	return next;
+}
+
+/**
+ * The provider order the aliases already follow: where they disagree, the order
+ * most of them use. Aliases that all follow one order give back an order that
+ * changes none of them.
+ */
+export function commonProviderOrder(aliases: Pick<Alias, "models">[]): string[] {
+	const lists = aliases.map((a) => [...new Set(a.models.map((m) => m.provider))]);
+	const remaining = [...new Set(lists.flat())];
+	// lead(a, b) > 0 when more aliases put a before b than b before a.
+	const lead = (a: string, b: string) =>
+		lists.reduce((n, l) => (l.includes(a) && l.includes(b) ? n + (l.indexOf(a) < l.indexOf(b) ? 1 : -1) : n), 0);
+	const order: string[] = [];
+	while (remaining.length > 0) {
+		const losses = remaining.map((p) => remaining.filter((q) => q !== p && lead(q, p) > 0).length);
+		order.push(...remaining.splice(losses.indexOf(Math.min(...losses)), 1));
+	}
+	return order;
+}
+
+/** The aliases whose models change place when sorted by provider, already sorted. */
+export function reorderAliases(aliases: Alias[], order: string[]): Alias[] {
+	const rank = (m: AliasModel) => {
+		const i = order.indexOf(m.provider);
+		return i < 0 ? order.length : i;
+	};
+	return aliases
+		.map((alias) => ({ alias, models: [...alias.models].sort((a, b) => rank(a) - rank(b)) }))
+		.filter(({ alias, models }) => models.some((m, i) => m !== alias.models[i]))
+		.map(({ alias, models }) => ({ ...alias, models }));
+}
+
+/** The rule fields that hold an alias's model list. */
+export function modelsToRuleFields(
+	alias: Pick<Alias, "models" | "ttftTimeoutMs">,
+): Pick<CreateRoutingRuleRequest, "targets" | "fallbacks"> {
 	const [first, ...rest] = alias.models;
 	return {
-		name: ALIAS_RULE_PREFIX + alias.slug,
-		description: alias.description,
-		cel_expression: aliasCEL(alias.slug),
 		targets: [
 			{
 				provider: first.provider,
@@ -164,6 +202,15 @@ export function aliasToRuleRequest(alias: Alias, priority: number): CreateRoutin
 			},
 		],
 		fallbacks: rest.map((m) => `${m.provider}/${m.model}`),
+	};
+}
+
+export function aliasToRuleRequest(alias: Alias, priority: number): CreateRoutingRuleRequest {
+	return {
+		name: ALIAS_RULE_PREFIX + alias.slug,
+		description: alias.description,
+		cel_expression: aliasCEL(alias.slug),
+		...modelsToRuleFields(alias),
 		scope: alias.scope,
 		...(alias.scope === "virtual_key" ? { scope_id: alias.scopeId } : {}),
 		priority,

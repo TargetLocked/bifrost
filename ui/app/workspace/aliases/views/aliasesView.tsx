@@ -28,11 +28,12 @@ import type { RoutingRule } from "@/lib/types/routingRules";
 import { showLoadError } from "@/lib/utils/loadError";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Pencil, Plus, Tags, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowDownUp, ArrowUpRight, Pencil, Plus, Tags, Trash2, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ALIAS_CATALOG_PLUGIN, type Alias, isAliasNamed, ruleToAlias } from "../lib/alias";
 import { AliasSheet } from "./aliasSheet";
+import { ProviderOrderSheet } from "./providerOrderSheet";
 
 const POLLING_INTERVAL = 5000;
 const CATALOG_PLACEMENT = "pre_builtin";
@@ -128,6 +129,7 @@ export function AliasesView() {
 	const [deleteRule, { isLoading: deleting }] = useDeleteRoutingRuleMutation();
 
 	const [sheetOpen, setSheetOpen] = useState(false);
+	const [sortOpen, setSortOpen] = useState(false);
 	const [editing, setEditing] = useState<Alias | null>(null);
 	const [deleting_, setDeleting] = useState<Alias | null>(null);
 
@@ -187,11 +189,18 @@ export function AliasesView() {
 							Each alias is a routing rule named <code>alias/&lt;slug&gt;</code>. Calling <code>provider/slug</code> bypasses it.
 						</CardDescription>
 					</div>
-					{canCreate && (
-						<Button size="sm" onClick={openNew} data-testid="alias-new">
-							<Plus className="h-4 w-4" /> New alias
-						</Button>
-					)}
+					<div className="flex shrink-0 items-center gap-2">
+						{canUpdate && aliases.some((a) => a.models.length > 1) && (
+							<Button size="sm" variant="outline" onClick={() => setSortOpen(true)} data-testid="alias-sort-providers">
+								<ArrowDownUp className="h-4 w-4" /> Sort providers
+							</Button>
+						)}
+						{canCreate && (
+							<Button size="sm" onClick={openNew} data-testid="alias-new">
+								<Plus className="h-4 w-4" /> New alias
+							</Button>
+						)}
+					</div>
 				</CardHeader>
 				<CardContent>
 					{!isLoading && aliases.length === 0 ? (
@@ -296,6 +305,7 @@ export function AliasesView() {
 			)}
 
 			<AliasSheet open={sheetOpen} onOpenChange={setSheetOpen} editing={editing} rules={rules} />
+			{sortOpen && <ProviderOrderSheet onClose={() => setSortOpen(false)} aliases={aliases} />}
 
 			<AlertDialog open={!!deleting_} onOpenChange={(open) => !open && setDeleting(null)}>
 				<AlertDialogContent>

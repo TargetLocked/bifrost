@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/store";
 import { useCreateRoutingRuleMutation, useUpdateRoutingRuleMutation } from "@/lib/store/apis/routingRulesApi";
 import type { RoutingRule } from "@/lib/types/routingRules";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -26,9 +26,11 @@ import {
 	type AliasScope,
 	aliasToRuleRequest,
 	emptyAlias,
+	moveItem,
 	nextFreePriority,
 	validateAlias,
 } from "../lib/alias";
+import { SortableRow, SortableRows } from "./sortableRows";
 
 interface AliasSheetProps {
 	open: boolean;
@@ -39,15 +41,23 @@ interface AliasSheetProps {
 	rules: RoutingRule[];
 }
 
+// Not crypto.randomUUID: browsers leave it out when the dashboard is opened over plain http.
+let rowCount = 0;
+const newRowId = () => `model-row-${rowCount++}`;
+
 export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetProps) {
 	const [alias, setAlias] = useState<Alias>(emptyAlias());
+	/** One id per model row, moved along with it, so dragging keeps each row's selectors. */
+	const [rowIds, setRowIds] = useState<string[]>([]);
 	const [submitted, setSubmitted] = useState(false);
 	const [createRule, { isLoading: creating }] = useCreateRoutingRuleMutation();
 	const [updateRule, { isLoading: updating }] = useUpdateRoutingRuleMutation();
 
 	useEffect(() => {
 		if (open) {
-			setAlias(editing ? structuredClone(editing) : emptyAlias());
+			const next = editing ? structuredClone(editing) : emptyAlias();
+			setAlias(next);
+			setRowIds(next.models.map(newRowId));
 			setSubmitted(false);
 		}
 	}, [open, editing]);
@@ -59,14 +69,18 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 	const patch = (changes: Partial<Alias>) => setAlias((a) => ({ ...a, ...changes }));
 	const patchModel = (i: number, changes: Partial<AliasModel>) =>
 		setAlias((a) => ({ ...a, models: a.models.map((m, j) => (j === i ? { ...m, ...changes } : m)) }));
-	const moveModel = (i: number, by: number) =>
-		setAlias((a) => {
-			const next = [...a.models];
-			const j = i + by;
-			if (j < 0 || j >= next.length) return a;
-			[next[i], next[j]] = [next[j], next[i]];
-			return { ...a, models: next };
-		});
+	const addModel = () => {
+		patch({ models: [...alias.models, { provider: "", model: "" }] });
+		setRowIds((ids) => [...ids, newRowId()]);
+	};
+	const removeModel = (i: number) => {
+		patch({ models: alias.models.filter((_, j) => j !== i) });
+		setRowIds((ids) => ids.filter((_, j) => j !== i));
+	};
+	const moveModel = (from: number, to: number) => {
+		patch({ models: moveItem(alias.models, from, to) });
+		setRowIds((ids) => moveItem(ids, from, to));
+	};
 
 	const save = async () => {
 		setSubmitted(true);
@@ -132,68 +146,56 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 							<div>
 								<Label>Models</Label>
 								<p className="text-muted-foreground text-xs">
-									Tried from top to bottom until one answers. The first one is listed in /v1/models.
+									Tried from top to bottom until one answers. Drag to reorder. The first one is listed in /v1/models.
 								</p>
 							</div>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={() => patch({ models: [...alias.models, { provider: "", model: "" }] })}
-								data-testid="alias-add-model"
-							>
+							<Button type="button" variant="outline" size="sm" onClick={addModel} data-testid="alias-add-model">
 								<Plus className="h-4 w-4" /> Model
 							</Button>
 						</div>
-						{alias.models.map((m, i) => (
-							<div key={i} className="flex items-center gap-2" data-testid={`alias-model-${i}`}>
-								<span className="text-muted-foreground w-5 text-right text-xs tabular-nums">{i + 1}.</span>
-								<div className="w-44 shrink-0">
-									<ProviderSelector
-										value={m.provider}
-										onChange={(provider: string) => patchModel(i, { provider, model: "" })}
-										placeholder="Provider"
-										className="!h-9 !min-h-9"
-										noPortal
-									/>
-								</div>
-								<div className="min-w-0 flex-1">
-									<ModelSelector
-										provider={m.provider || undefined}
-										value={m.model}
-										onChange={(model) => patchModel(i, { model })}
-										placeholder="Model"
-										allowCustomModel
-										unfiltered
-										disabled={!m.provider}
-										className="!h-9 !min-h-9 w-full"
-									/>
-								</div>
-								<Button type="button" variant="ghost" size="sm" aria-label="Move up" disabled={i === 0} onClick={() => moveModel(i, -1)}>
-									<ArrowUp className="h-4 w-4" />
-								</Button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label="Move down"
-									disabled={i === alias.models.length - 1}
-									onClick={() => moveModel(i, 1)}
+						<SortableRows onMove={moveModel}>
+							{alias.models.map((m, i) => (
+								<SortableRow
+									key={rowIds[i] ?? i}
+									id={rowIds[i] ?? String(i)}
+									index={i}
+									label={`model ${i + 1}`}
+									testId={`alias-model-${i}`}
 								>
-									<ArrowDown className="h-4 w-4" />
-								</Button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label="Remove model"
-									disabled={alias.models.length === 1}
-									onClick={() => patch({ models: alias.models.filter((_, j) => j !== i) })}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
-						))}
+									<div className="w-44 shrink-0">
+										<ProviderSelector
+											value={m.provider}
+											onChange={(provider: string) => patchModel(i, { provider, model: "" })}
+											placeholder="Provider"
+											className="!h-9 !min-h-9"
+											noPortal
+										/>
+									</div>
+									<div className="min-w-0 flex-1">
+										<ModelSelector
+											provider={m.provider || undefined}
+											value={m.model}
+											onChange={(model) => patchModel(i, { model })}
+											placeholder="Model"
+											allowCustomModel
+											unfiltered
+											disabled={!m.provider}
+											className="!h-9 !min-h-9 w-full"
+										/>
+									</div>
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										aria-label="Remove model"
+										disabled={alias.models.length === 1}
+										onClick={() => removeModel(i)}
+									>
+										<Trash2 className="h-4 w-4" />
+									</Button>
+								</SortableRow>
+							))}
+						</SortableRows>
 						{shown.models && <p className="text-destructive text-sm">{shown.models}</p>}
 					</div>
 
