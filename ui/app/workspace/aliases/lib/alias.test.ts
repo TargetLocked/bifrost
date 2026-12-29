@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoutingRule } from "@/lib/types/routingRules";
-import {
-	aliasCEL,
-	aliasToRuleRequest,
-	emptyAlias,
-	nextFreePriority,
-	normalizeWeights,
-	primaryTarget,
-	ruleToAlias,
-	validateAlias,
-	type Alias,
-} from "./alias";
+import { aliasCEL, aliasToRuleRequest, emptyAlias, nextFreePriority, ruleToAlias, validateAlias, type Alias } from "./alias";
 
 function rule(overrides: Partial<RoutingRule> = {}): RoutingRule {
 	return {
@@ -42,8 +32,10 @@ describe("ruleToAlias", () => {
 		expect(a).toMatchObject({
 			ruleId: "r1",
 			slug: "free-chat",
-			targets: [{ provider: "openrouter", model: "google/gemma-4-31b-it:free", weight: 1 }],
-			fallbacks: [{ provider: "opencode-go", model: "subq-savant-1.4-free" }],
+			models: [
+				{ provider: "openrouter", model: "google/gemma-4-31b-it:free" },
+				{ provider: "opencode-go", model: "subq-savant-1.4-free" },
+			],
 			scope: "global",
 			enabled: true,
 		});
@@ -68,6 +60,15 @@ describe("ruleToAlias", () => {
 		["target without model", { targets: [{ provider: "openrouter", weight: 1 }] }],
 		["key-pinned fallback", { fallbacks: [{ provider: "openrouter", model: "m", key_id: "k" }] }],
 		["no targets", { targets: [] }],
+		[
+			"a weighted split",
+			{
+				targets: [
+					{ provider: "openrouter", model: "a", weight: 0.7 },
+					{ provider: "openrouter", model: "b", weight: 0.3 },
+				],
+			},
+		],
 	])("rejects %s", (_name, overrides) => {
 		expect(ruleToAlias(rule(overrides as Partial<RoutingRule>))).toBeNull();
 	});
@@ -78,11 +79,11 @@ describe("aliasToRuleRequest", () => {
 		const alias: Alias = {
 			slug: "multi",
 			description: "d",
-			targets: [
-				{ provider: "openrouter", model: "a", weight: 3 },
-				{ provider: "opencode-go", model: "b", weight: 1 },
+			models: [
+				{ provider: "openrouter", model: "a" },
+				{ provider: "opencode-go", model: "b" },
+				{ provider: "opencode-go", model: "haiku" },
 			],
-			fallbacks: [{ provider: "opencode-go", model: "haiku" }],
 			scope: "virtual_key",
 			scopeId: "vk-1",
 			enabled: true,
@@ -91,17 +92,29 @@ describe("aliasToRuleRequest", () => {
 		expect(req).toMatchObject({
 			name: "alias/multi",
 			cel_expression: 'model == "multi" && provider == ""',
-			fallbacks: ["opencode-go/haiku"],
+			targets: [{ provider: "openrouter", model: "a", weight: 1 }],
+			fallbacks: ["opencode-go/b", "opencode-go/haiku"],
 			scope: "virtual_key",
 			scope_id: "vk-1",
 			priority: 1001,
 			chain_rule: false,
 		});
-		expect(req.targets.map((t) => t.weight)).toEqual([0.75, 0.25]);
 		const back = ruleToAlias({ ...rule(), ...req, id: "x", scope: "virtual_key" } as RoutingRule);
 		expect(back?.slug).toBe("multi");
 		expect(back?.scopeId).toBe("vk-1");
-		expect(back?.fallbacks).toEqual(alias.fallbacks);
+		expect(back?.models).toEqual(alias.models);
+	});
+
+	it("sends an empty chain for one model, so an update clears the old fallbacks", () => {
+		const req = aliasToRuleRequest({ ...emptyAlias(), slug: "x", models: [{ provider: "p", model: "m" }] }, 1000);
+		expect(req.fallbacks).toEqual([]);
+	});
+
+	it("keeps a first-token timeout set on the Routing Rules page, also when the first model changes", () => {
+		const alias = ruleToAlias(rule({ targets: [{ provider: "openrouter", model: "a", weight: 1, ttft_timeout_ms: 1500 }] }))!;
+		const req = aliasToRuleRequest({ ...alias, models: [...alias.models].reverse() }, 1000);
+		expect(req.targets).toEqual([{ provider: "opencode-go", model: "subq-savant-1.4-free", weight: 1, ttft_timeout_ms: 1500 }]);
+		expect(aliasToRuleRequest(ruleToAlias(rule())!, 1000).targets[0]).not.toHaveProperty("ttft_timeout_ms");
 	});
 
 	it("omits scope_id for global aliases", () => {
@@ -110,27 +123,6 @@ describe("aliasToRuleRequest", () => {
 });
 
 describe("helpers", () => {
-	it("primaryTarget picks the heaviest, first on a tie", () => {
-		expect(
-			primaryTarget({
-				targets: [
-					{ provider: "a", model: "1", weight: 0.3 },
-					{ provider: "b", model: "2", weight: 0.7 },
-					{ provider: "c", model: "3", weight: 0.7 },
-				],
-			})?.provider,
-		).toBe("b");
-	});
-
-	it("normalizeWeights splits evenly when all are zero", () => {
-		expect(
-			normalizeWeights([
-				{ provider: "a", model: "1", weight: 0 },
-				{ provider: "b", model: "2", weight: 0 },
-			]).map((t) => t.weight),
-		).toEqual([0.5, 0.5]);
-	});
-
 	it("nextFreePriority skips taken priorities in the same scope only", () => {
 		const rules = [
 			rule({ id: "a", priority: 1000 }),
@@ -142,19 +134,15 @@ describe("helpers", () => {
 		expect(nextFreePriority(rules, "virtual_key", "vk")).toBe(1000);
 	});
 
-	it("validateAlias flags bad slugs, clashes and empty targets", () => {
+	it("validateAlias flags bad slugs, clashes and incomplete models", () => {
 		const rules = [rule()];
 		expect(validateAlias({ ...emptyAlias(), slug: "a/b" }, rules).slug).toBeTruthy();
+		expect(validateAlias({ ...emptyAlias(), slug: "free-chat", models: [{ provider: "p", model: "m" }] }, rules).slug).toBeTruthy();
+		expect(validateAlias({ ...emptyAlias(), ruleId: "r1", slug: "free-chat", models: [{ provider: "p", model: "m" }] }, rules)).toEqual({});
+		expect(validateAlias({ ...emptyAlias(), slug: "ok" }, rules).models).toBeTruthy();
+		expect(validateAlias({ ...emptyAlias(), slug: "ok", models: [] }, rules).models).toBeTruthy();
 		expect(
-			validateAlias({ ...emptyAlias(), slug: "free-chat", targets: [{ provider: "p", model: "m", weight: 1 }] }, rules).slug,
-		).toBeTruthy();
-		expect(
-			validateAlias({ ...emptyAlias(), ruleId: "r1", slug: "free-chat", targets: [{ provider: "p", model: "m", weight: 1 }] }, rules),
-		).toEqual({});
-		expect(validateAlias({ ...emptyAlias(), slug: "ok" }, rules).targets).toBeTruthy();
-		expect(
-			validateAlias({ ...emptyAlias(), slug: "ok", targets: [{ provider: "p", model: "m", weight: 1 }], scope: "virtual_key" }, rules)
-				.scope,
+			validateAlias({ ...emptyAlias(), slug: "ok", models: [{ provider: "p", model: "m" }], scope: "virtual_key" }, rules).scope,
 		).toBeTruthy();
 	});
 });

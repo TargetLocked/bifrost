@@ -15,7 +15,6 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alertDialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -32,7 +31,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Pencil, Plus, Tags, Trash2, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ALIAS_CATALOG_PLUGIN, type Alias, isAliasNamed, primaryTarget, ruleToAlias } from "../lib/alias";
+import { ALIAS_CATALOG_PLUGIN, type Alias, isAliasNamed, ruleToAlias } from "../lib/alias";
 import { AliasSheet } from "./aliasSheet";
 
 const POLLING_INTERVAL = 5000;
@@ -80,7 +79,7 @@ function CatalogCard({ canManage }: { canManage: boolean }) {
 				<div className="flex items-center justify-between gap-4">
 					<div>
 						<p className="text-sm font-medium">List aliases</p>
-						<p className="text-muted-foreground text-xs">Adds one row per enabled alias, with the metadata of its main target.</p>
+						<p className="text-muted-foreground text-xs">Adds one row per enabled alias, with the metadata of its first model.</p>
 					</div>
 					<Switch
 						checked={listed}
@@ -176,7 +175,7 @@ export function AliasesView() {
 
 	return (
 		<div className="flex flex-col overflow-y-auto" data-testid="aliases-view">
-			<PageTitle>Model names clients can call, each routed to one or more targets with ordered fallbacks.</PageTitle>
+			<PageTitle>Model names clients can call, each routed to an ordered list of models.</PageTitle>
 
 			<CatalogCard canManage={canManagePlugins} />
 
@@ -205,87 +204,61 @@ export function AliasesView() {
 							<TableHeader>
 								<TableRow>
 									<TableHead>Slug</TableHead>
-									<TableHead>Targets</TableHead>
-									<TableHead>Fallbacks</TableHead>
+									<TableHead>Models</TableHead>
 									<TableHead>Scope</TableHead>
 									<TableHead className="w-20">Enabled</TableHead>
 									<TableHead className="w-24" />
 								</TableRow>
 							</TableHeader>
 							<TableBody>
-								{aliases.map((alias) => {
-									const primary = primaryTarget(alias);
-									const total = alias.targets.reduce((s, t) => s + t.weight, 0) || 1;
-									return (
-										<TableRow key={alias.ruleId} data-testid={`alias-row-${alias.slug}`}>
-											<TableCell className="align-top">
-												<div className="font-mono text-sm font-medium">{alias.slug}</div>
-												{alias.description && <div className="text-muted-foreground max-w-64 truncate text-xs">{alias.description}</div>}
-											</TableCell>
-											<TableCell className="align-top">
-												<div className="flex flex-col gap-1">
-													{alias.targets.map((t, i) => (
-														<span key={i} className="flex items-center gap-2 font-mono text-xs">
-															{t.provider}/{t.model}
-															{alias.targets.length > 1 && (
-																<span className="text-muted-foreground">{Math.round((t.weight / total) * 100)}%</span>
-															)}
-															{alias.targets.length > 1 && t === primary && (
-																<Badge variant="secondary" className="px-1 py-0 text-[10px]">
-																	listed
-																</Badge>
-															)}
-														</span>
-													))}
-												</div>
-											</TableCell>
-											<TableCell className="align-top">
-												{alias.fallbacks.length === 0 ? (
-													<span className="text-muted-foreground text-xs">None</span>
-												) : (
-													<ol className="flex flex-col gap-1">
-														{alias.fallbacks.map((f, i) => (
-															<li key={i} className="font-mono text-xs">
-																<span className="text-muted-foreground">{i + 1}.</span> {f.provider}/{f.model}
-															</li>
-														))}
-													</ol>
-												)}
-											</TableCell>
-											<TableCell className="align-top text-sm">
-												{alias.scope === "global" ? "Everyone" : <VirtualKeyName id={alias.scopeId} />}
-											</TableCell>
-											<TableCell className="align-top">
-												<Switch
-													checked={alias.enabled}
-													disabled={!canUpdate}
-													onCheckedChange={(on) => toggle(alias, on)}
-													aria-label={`Enable ${alias.slug}`}
-												/>
-											</TableCell>
-											<TableCell className="text-right align-top">
-												{canUpdate && (
-													<Button
-														variant="ghost"
-														size="sm"
-														aria-label={`Edit ${alias.slug}`}
-														onClick={() => {
-															setEditing(alias);
-															setSheetOpen(true);
-														}}
-													>
-														<Pencil className="h-4 w-4" />
-													</Button>
-												)}
-												{canDelete && (
-													<Button variant="ghost" size="sm" aria-label={`Delete ${alias.slug}`} onClick={() => setDeleting(alias)}>
-														<Trash2 className="h-4 w-4" />
-													</Button>
-												)}
-											</TableCell>
-										</TableRow>
-									);
-								})}
+								{aliases.map((alias) => (
+									<TableRow key={alias.ruleId} data-testid={`alias-row-${alias.slug}`}>
+										<TableCell className="align-top">
+											<div className="font-mono text-sm font-medium">{alias.slug}</div>
+											{alias.description && <div className="text-muted-foreground max-w-64 truncate text-xs">{alias.description}</div>}
+										</TableCell>
+										<TableCell className="align-top">
+											<ol className="flex flex-col gap-1">
+												{alias.models.map((m, i) => (
+													<li key={i} className="font-mono text-xs">
+														<span className="text-muted-foreground">{i + 1}.</span> {m.provider}/{m.model}
+													</li>
+												))}
+											</ol>
+										</TableCell>
+										<TableCell className="align-top text-sm">
+											{alias.scope === "global" ? "Everyone" : <VirtualKeyName id={alias.scopeId} />}
+										</TableCell>
+										<TableCell className="align-top">
+											<Switch
+												checked={alias.enabled}
+												disabled={!canUpdate}
+												onCheckedChange={(on) => toggle(alias, on)}
+												aria-label={`Enable ${alias.slug}`}
+											/>
+										</TableCell>
+										<TableCell className="text-right align-top">
+											{canUpdate && (
+												<Button
+													variant="ghost"
+													size="sm"
+													aria-label={`Edit ${alias.slug}`}
+													onClick={() => {
+														setEditing(alias);
+														setSheetOpen(true);
+													}}
+												>
+													<Pencil className="h-4 w-4" />
+												</Button>
+											)}
+											{canDelete && (
+												<Button variant="ghost" size="sm" aria-label={`Delete ${alias.slug}`} onClick={() => setDeleting(alias)}>
+													<Trash2 className="h-4 w-4" />
+												</Button>
+											)}
+										</TableCell>
+									</TableRow>
+								))}
 							</TableBody>
 						</Table>
 					)}
@@ -299,8 +272,9 @@ export function AliasesView() {
 							<TriangleAlert className="h-4 w-4 text-amber-600" /> Rules this panel can't edit
 						</CardTitle>
 						<CardDescription>
-							These rules are named like aliases but were changed elsewhere: another condition, a pinned key, a team scope or chaining. They
-							still route, but are not listed in /v1/models. Edit them on the Routing Rules page.
+							These rules are named like aliases but have something this panel can't show: several weighted targets, another condition, a
+							pinned key, a team scope or chaining. They still route, but some are not listed in /v1/models. Edit them on the Routing Rules
+							page.
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="flex flex-col gap-2">

@@ -22,9 +22,8 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
 	type Alias,
-	type AliasFallback,
+	type AliasModel,
 	type AliasScope,
-	type AliasTarget,
 	aliasToRuleRequest,
 	emptyAlias,
 	nextFreePriority,
@@ -58,17 +57,15 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 	const shown = submitted ? errors : {};
 
 	const patch = (changes: Partial<Alias>) => setAlias((a) => ({ ...a, ...changes }));
-	const patchTarget = (i: number, changes: Partial<AliasTarget>) =>
-		setAlias((a) => ({ ...a, targets: a.targets.map((t, j) => (j === i ? { ...t, ...changes } : t)) }));
-	const patchFallback = (i: number, changes: Partial<AliasFallback>) =>
-		setAlias((a) => ({ ...a, fallbacks: a.fallbacks.map((f, j) => (j === i ? { ...f, ...changes } : f)) }));
-	const moveFallback = (i: number, by: number) =>
+	const patchModel = (i: number, changes: Partial<AliasModel>) =>
+		setAlias((a) => ({ ...a, models: a.models.map((m, j) => (j === i ? { ...m, ...changes } : m)) }));
+	const moveModel = (i: number, by: number) =>
 		setAlias((a) => {
-			const next = [...a.fallbacks];
+			const next = [...a.models];
 			const j = i + by;
 			if (j < 0 || j >= next.length) return a;
 			[next[i], next[j]] = [next[j], next[i]];
-			return { ...a, fallbacks: next };
+			return { ...a, models: next };
 		});
 
 	const save = async () => {
@@ -91,8 +88,6 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 			toast.error(getErrorMessage(err));
 		}
 	};
-
-	const totalWeight = alias.targets.reduce((s, t) => s + (t.weight > 0 ? t.weight : 0), 0);
 
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange}>
@@ -135,95 +130,28 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 					<div className="space-y-3">
 						<div className="flex items-center justify-between">
 							<div>
-								<Label>Targets</Label>
+								<Label>Models</Label>
 								<p className="text-muted-foreground text-xs">
-									Traffic is split by weight. The heaviest target is the one listed in /v1/models.
+									Tried from top to bottom until one answers. The first one is listed in /v1/models.
 								</p>
 							</div>
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
-								onClick={() => patch({ targets: [...alias.targets, { provider: "", model: "", weight: 1 }] })}
-								data-testid="alias-add-target"
+								onClick={() => patch({ models: [...alias.models, { provider: "", model: "" }] })}
+								data-testid="alias-add-model"
 							>
-								<Plus className="h-4 w-4" /> Target
+								<Plus className="h-4 w-4" /> Model
 							</Button>
 						</div>
-						{alias.targets.map((t, i) => (
-							<div key={i} className="flex items-center gap-2" data-testid={`alias-target-${i}`}>
-								<div className="w-44 shrink-0">
-									<ProviderSelector
-										value={t.provider}
-										onChange={(provider: string) => patchTarget(i, { provider, model: "" })}
-										placeholder="Provider"
-										className="!h-9 !min-h-9"
-										noPortal
-									/>
-								</div>
-								<div className="min-w-0 flex-1">
-									<ModelSelector
-										provider={t.provider || undefined}
-										value={t.model}
-										onChange={(model) => patchTarget(i, { model })}
-										placeholder="Model"
-										allowCustomModel
-										unfiltered
-										disabled={!t.provider}
-										className="!h-9 !min-h-9 w-full"
-									/>
-								</div>
-								<Input
-									type="number"
-									min={0}
-									step="any"
-									className="h-9 w-20"
-									aria-label="Weight"
-									value={Number.isFinite(t.weight) ? t.weight : ""}
-									onChange={(e) => patchTarget(i, { weight: e.target.value === "" ? NaN : Number(e.target.value) })}
-								/>
-								<span className="text-muted-foreground w-12 text-right text-xs tabular-nums">
-									{totalWeight > 0 && t.weight > 0 ? `${Math.round((t.weight / totalWeight) * 100)}%` : "0%"}
-								</span>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label="Remove target"
-									disabled={alias.targets.length === 1}
-									onClick={() => patch({ targets: alias.targets.filter((_, j) => j !== i) })}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
-						))}
-						{shown.targets && <p className="text-destructive text-sm">{shown.targets}</p>}
-					</div>
-
-					<div className="space-y-3">
-						<div className="flex items-center justify-between">
-							<div>
-								<Label>Fallbacks</Label>
-								<p className="text-muted-foreground text-xs">Tried in order when the target fails.</p>
-							</div>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={() => patch({ fallbacks: [...alias.fallbacks, { provider: "", model: "" }] })}
-								data-testid="alias-add-fallback"
-							>
-								<Plus className="h-4 w-4" /> Fallback
-							</Button>
-						</div>
-						{alias.fallbacks.length === 0 && <p className="text-muted-foreground text-sm">No fallbacks.</p>}
-						{alias.fallbacks.map((f, i) => (
-							<div key={i} className="flex items-center gap-2" data-testid={`alias-fallback-${i}`}>
+						{alias.models.map((m, i) => (
+							<div key={i} className="flex items-center gap-2" data-testid={`alias-model-${i}`}>
 								<span className="text-muted-foreground w-5 text-right text-xs tabular-nums">{i + 1}.</span>
 								<div className="w-44 shrink-0">
 									<ProviderSelector
-										value={f.provider}
-										onChange={(provider: string) => patchFallback(i, { provider, model: "" })}
+										value={m.provider}
+										onChange={(provider: string) => patchModel(i, { provider, model: "" })}
 										placeholder="Provider"
 										className="!h-9 !min-h-9"
 										noPortal
@@ -231,17 +159,17 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 								</div>
 								<div className="min-w-0 flex-1">
 									<ModelSelector
-										provider={f.provider || undefined}
-										value={f.model}
-										onChange={(model) => patchFallback(i, { model })}
+										provider={m.provider || undefined}
+										value={m.model}
+										onChange={(model) => patchModel(i, { model })}
 										placeholder="Model"
 										allowCustomModel
 										unfiltered
-										disabled={!f.provider}
+										disabled={!m.provider}
 										className="!h-9 !min-h-9 w-full"
 									/>
 								</div>
-								<Button type="button" variant="ghost" size="sm" aria-label="Move up" disabled={i === 0} onClick={() => moveFallback(i, -1)}>
+								<Button type="button" variant="ghost" size="sm" aria-label="Move up" disabled={i === 0} onClick={() => moveModel(i, -1)}>
 									<ArrowUp className="h-4 w-4" />
 								</Button>
 								<Button
@@ -249,8 +177,8 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 									variant="ghost"
 									size="sm"
 									aria-label="Move down"
-									disabled={i === alias.fallbacks.length - 1}
-									onClick={() => moveFallback(i, 1)}
+									disabled={i === alias.models.length - 1}
+									onClick={() => moveModel(i, 1)}
 								>
 									<ArrowDown className="h-4 w-4" />
 								</Button>
@@ -258,14 +186,15 @@ export function AliasSheet({ open, onOpenChange, editing, rules }: AliasSheetPro
 									type="button"
 									variant="ghost"
 									size="sm"
-									aria-label="Remove fallback"
-									onClick={() => patch({ fallbacks: alias.fallbacks.filter((_, j) => j !== i) })}
+									aria-label="Remove model"
+									disabled={alias.models.length === 1}
+									onClick={() => patch({ models: alias.models.filter((_, j) => j !== i) })}
 								>
 									<Trash2 className="h-4 w-4" />
 								</Button>
 							</div>
 						))}
-						{shown.fallbacks && <p className="text-destructive text-sm">{shown.fallbacks}</p>}
+						{shown.models && <p className="text-destructive text-sm">{shown.models}</p>}
 					</div>
 
 					<Separator />
